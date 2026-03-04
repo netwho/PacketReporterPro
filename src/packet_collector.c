@@ -514,19 +514,18 @@ extract_proto_tree_fields(epan_dissect_t *edt, collection_result_t *r)
                     address_to_str_buf(&pi->src, src_buf, sizeof(src_buf));
                     address_to_str_buf(&pi->dst, dst_buf, sizeof(dst_buf));
 
-                    char conn_key[192];
-                    if (strcmp(src_buf, dst_buf) < 0 ||
+                    gboolean src_first = (strcmp(src_buf, dst_buf) < 0 ||
                         (strcmp(src_buf, dst_buf) == 0 &&
-                         pi->srcport <= pi->destport))
-                        g_snprintf(conn_key, sizeof(conn_key),
-                                   "%s:%u <-> %s:%u",
-                                   src_buf, pi->srcport,
-                                   dst_buf, pi->destport);
-                    else
-                        g_snprintf(conn_key, sizeof(conn_key),
-                                   "%s:%u <-> %s:%u",
-                                   dst_buf, pi->destport,
-                                   src_buf, pi->srcport);
+                         pi->srcport <= pi->destport));
+                    const char *a_addr = src_first ? src_buf : dst_buf;
+                    guint16     a_port = src_first ? (guint16)pi->srcport  : (guint16)pi->destport;
+                    const char *b_addr = src_first ? dst_buf : src_buf;
+                    guint16     b_port = src_first ? (guint16)pi->destport : (guint16)pi->srcport;
+
+                    char conn_key[192];
+                    g_snprintf(conn_key, sizeof(conn_key),
+                               "%s:%u <-> %s:%u",
+                               a_addr, a_port, b_addr, b_port);
 
                     tcp_stream_rtt_t *sr = (tcp_stream_rtt_t *)
                         g_hash_table_lookup(r->tcp_stream_rtt, conn_key);
@@ -535,6 +534,10 @@ extract_proto_tree_fields(epan_dissect_t *edt, collection_result_t *r)
                         sr->stream_id = tcp_stream_id;
                         sr->rtt_min = G_MAXDOUBLE;
                         sr->endpoints = g_strdup(conn_key);
+                        g_strlcpy(sr->addr_a, a_addr, sizeof(sr->addr_a));
+                        g_strlcpy(sr->addr_b, b_addr, sizeof(sr->addr_b));
+                        sr->port_a = a_port;
+                        sr->port_b = b_port;
                         g_hash_table_insert(r->tcp_stream_rtt,
                                             g_strdup(conn_key), sr);
                     }
@@ -1138,7 +1141,7 @@ ip_tap_packet(void *tapdata, packet_info *pinfo G_GNUC_UNUSED,
  * ---------------------------------------------------------------- */
 
 static tap_packet_status
-tcp_tap_packet(void *tapdata, packet_info *pinfo G_GNUC_UNUSED,
+tcp_tap_packet(void *tapdata, packet_info *pinfo,
                epan_dissect_t *edt G_GNUC_UNUSED,
                const void *data,
                tap_flags_t flags G_GNUC_UNUSED)
@@ -1156,10 +1159,59 @@ tcp_tap_packet(void *tapdata, packet_info *pinfo G_GNUC_UNUSED,
                         GUINT_TO_POINTER(tcph->th_stream),
                         GINT_TO_POINTER(1));
 
-    /* TCP flags */
+    /* TCP flags — global counts */
     if (tcph->th_flags & 0x02) r->tcp_syn_count++;
     if (tcph->th_flags & 0x01) r->tcp_fin_count++;
     if (tcph->th_flags & 0x04) r->tcp_rst_count++;
+
+    /* Per-stream: bytes, timestamps, per-flag counts */
+    {
+        char src_buf[64], dst_buf[64];
+        address_to_str_buf(&pinfo->src, src_buf, sizeof(src_buf));
+        address_to_str_buf(&pinfo->dst, dst_buf, sizeof(dst_buf));
+
+        gboolean src_first2 = (strcmp(src_buf, dst_buf) < 0 ||
+            (strcmp(src_buf, dst_buf) == 0 && pinfo->srcport <= pinfo->destport));
+        const char *a_addr2 = src_first2 ? src_buf : dst_buf;
+        guint16     a_port2 = src_first2 ? (guint16)pinfo->srcport  : (guint16)pinfo->destport;
+        const char *b_addr2 = src_first2 ? dst_buf : src_buf;
+        guint16     b_port2 = src_first2 ? (guint16)pinfo->destport : (guint16)pinfo->srcport;
+
+        char conn_key[192];
+        g_snprintf(conn_key, sizeof(conn_key),
+                   "%s:%u <-> %s:%u",
+                   a_addr2, a_port2, b_addr2, b_port2);
+
+        tcp_stream_rtt_t *sr = (tcp_stream_rtt_t *)
+            g_hash_table_lookup(r->tcp_stream_rtt, conn_key);
+        if (!sr) {
+            sr = g_new0(tcp_stream_rtt_t, 1);
+            sr->stream_id = tcph->th_stream;
+            sr->rtt_min   = G_MAXDOUBLE;
+            sr->endpoints = g_strdup(conn_key);
+            g_strlcpy(sr->addr_a, a_addr2, sizeof(sr->addr_a));
+            g_strlcpy(sr->addr_b, b_addr2, sizeof(sr->addr_b));
+            sr->port_a = a_port2;
+            sr->port_b = b_port2;
+            g_hash_table_insert(r->tcp_stream_rtt,
+                                g_strdup(conn_key), sr);
+        }
+
+        sr->packets++;
+        if (tcph->th_have_seglen)
+            sr->bytes += (guint64)tcph->th_seglen;
+
+        double t = (double)pinfo->abs_ts.secs +
+                   (double)pinfo->abs_ts.nsecs / 1e9;
+        if (sr->first_time == 0.0) sr->first_time = t;
+        sr->last_time = t;
+
+        if (tcph->th_flags & 0x02) sr->flag_syn++;
+        if (tcph->th_flags & 0x01) sr->flag_fin++;
+        if (tcph->th_flags & 0x04) sr->flag_rst++;
+        if (tcph->th_flags & 0x10) sr->flag_ack++;
+        if (tcph->th_flags & 0x08) sr->flag_psh++;
+    }
 
     /* Window size — min/max/avg + distribution */
     {
@@ -1729,6 +1781,20 @@ static gint compare_stream_rtt_by_avg(gconstpointer a, gconstpointer b)
 GList *collector_top_stream_rtts(collection_result_t *r, guint top_n)
 {
     return top_n_from_table(r->tcp_stream_rtt, compare_stream_rtt_by_avg, top_n);
+}
+
+static gint compare_stream_by_bytes(gconstpointer a, gconstpointer b)
+{
+    const tcp_stream_rtt_t *sa = *(const tcp_stream_rtt_t **)a;
+    const tcp_stream_rtt_t *sb = *(const tcp_stream_rtt_t **)b;
+    if (sa->bytes > sb->bytes) return -1;
+    if (sa->bytes < sb->bytes) return  1;
+    return 0;
+}
+
+GList *collector_top_streams_by_bytes(collection_result_t *r, guint top_n)
+{
+    return top_n_from_table(r->tcp_stream_rtt, compare_stream_by_bytes, top_n);
 }
 
 /* ----------------------------------------------------------------

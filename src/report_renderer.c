@@ -508,13 +508,25 @@ double renderer_draw_table(cairo_t *cr, const char *title,
 {
     double row_h   = 18.0;
     double hdr_h   = 22.0;
-    double col_w;
     double cur_y;
     int r_idx, c_idx;
 
     if (!tbl || tbl->n_cols == 0) return y;
 
-    col_w = width / tbl->n_cols;
+    /* Pre-compute per-column x offsets */
+    double col_x[16];
+    int ncols = tbl->n_cols < 16 ? tbl->n_cols : 16;
+    if (tbl->col_ratios) {
+        double cx = 0.0;
+        for (c_idx = 0; c_idx < ncols; c_idx++) {
+            col_x[c_idx] = x + cx * width;
+            cx += tbl->col_ratios[c_idx];
+        }
+    } else {
+        double equal_w = width / ncols;
+        for (c_idx = 0; c_idx < ncols; c_idx++)
+            col_x[c_idx] = x + c_idx * equal_w;
+    }
 
     /* Title — drawn inside the bounding box */
     if (title) {
@@ -539,8 +551,8 @@ double renderer_draw_table(cairo_t *cr, const char *title,
                       CAIRO_FONT_WEIGHT_BOLD, 9.0);
     cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
 
-    for (c_idx = 0; c_idx < tbl->n_cols; c_idx++) {
-        cairo_move_to(cr, x + c_idx * col_w + 4, cur_y + 15);
+    for (c_idx = 0; c_idx < ncols; c_idx++) {
+        cairo_move_to(cr, col_x[c_idx] + 4, cur_y + 15);
         cairo_show_text(cr, tbl->headers[c_idx]);
     }
 
@@ -560,9 +572,9 @@ double renderer_draw_table(cairo_t *cr, const char *title,
         }
 
         cairo_set_source_rgb(cr, 0.13, 0.13, 0.13);
-        for (c_idx = 0; c_idx < tbl->n_cols; c_idx++) {
+        for (c_idx = 0; c_idx < ncols; c_idx++) {
             const char *cell = tbl->rows[r_idx][c_idx];
-            cairo_move_to(cr, x + c_idx * col_w + 4, cur_y + 13);
+            cairo_move_to(cr, col_x[c_idx] + 4, cur_y + 13);
             cairo_show_text(cr, cell ? cell : "");
         }
 

@@ -4,7 +4,7 @@
 
 include(WiresharkPlugin)
 
-set_module_info(packetreporterpro 0 1 1 0)
+set_module_info(packetreporterpro 0 2 1 0)
 
 # Qt support for the settings window
 set(CMAKE_AUTOMOC ON)
@@ -12,12 +12,21 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ── RPATH ────────────────────────────────────────────────────────
-# Let the plugin find Qt/Cairo libs relative to its own location at
-# runtime.  On Linux/macOS, Wireshark plugins live under
-#   <prefix>/lib/wireshark/plugins/<ver>/epan/
-# and Qt/Cairo libs sit under <prefix>/lib/.
-# $ORIGIN (Linux) / @loader_path (macOS) resolves to the plugin dir.
-if(NOT WIN32)
+# macOS: @executable_path/../Frameworks resolves to Wireshark.app's
+# bundled Qt frameworks regardless of where the plugin file lives.
+# @loader_path chains are kept as fallback for non-app contexts.
+# Linux: $ORIGIN chains cover the standard plugin install layout.
+if(APPLE)
+    set(CMAKE_INSTALL_RPATH
+        "@executable_path/../Frameworks"
+        "@loader_path"
+        "@loader_path/.."
+        "@loader_path/../.."
+        "@loader_path/../../../.."
+    )
+    set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
+    set(CMAKE_INSTALL_RPATH_USE_LINK_RPATH FALSE)
+elseif(NOT WIN32)
     set(CMAKE_INSTALL_RPATH
         "$ORIGIN"
         "$ORIGIN/.."

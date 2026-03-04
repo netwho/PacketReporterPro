@@ -15,6 +15,7 @@
 #include <QPixmap>
 #include <QScrollArea>
 #include <QComboBox>
+#include <QImage>
 
 #include "packet_collector.h"
 #include "wifi_collector.h"
@@ -37,6 +38,7 @@ public slots:
     void onRefreshOverview();
     void onChooseLogoClicked();
     void onClearLogoClicked();
+    void onDefaultLogoClicked();
     void onGenerateSummary();
     void onGenerateDetailed();
     void onGenerateAnnotated();
@@ -69,9 +71,11 @@ private:
     /* Cover page settings */
     QGroupBox  *m_coverGroup;
     QLabel     *m_logoPreview;
+    QLabel     *m_logoStatus;
     QString     m_logoPath;
     QPushButton *m_btnChooseLogo;
     QPushButton *m_btnClearLogo;
+    QPushButton *m_btnDefaultLogo;
     QLineEdit  *m_editLine1;
     QLineEdit  *m_editLine2;
     QLineEdit  *m_editLine3;

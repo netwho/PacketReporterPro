@@ -34,6 +34,57 @@
 #endif
 
 /* ----------------------------------------------------------------
+ * TCP well-known port → service name lookup
+ * ---------------------------------------------------------------- */
+static const char *tcp_service_name(guint16 port)
+{
+    switch (port) {
+        case 20:   return "ftp-data";
+        case 21:   return "ftp";
+        case 22:   return "ssh";
+        case 23:   return "telnet";
+        case 25:   return "smtp";
+        case 53:   return "dns";
+        case 67:   return "dhcp";
+        case 80:   return "http";
+        case 110:  return "pop3";
+        case 143:  return "imap";
+        case 161:  return "snmp";
+        case 389:  return "ldap";
+        case 443:  return "https";
+        case 465:  return "smtps";
+        case 514:  return "syslog";
+        case 587:  return "smtp";
+        case 636:  return "ldaps";
+        case 993:  return "imaps";
+        case 995:  return "pop3s";
+        case 1194: return "openvpn";
+        case 1433: return "mssql";
+        case 1521: return "oracle";
+        case 3306: return "mysql";
+        case 3389: return "rdp";
+        case 5432: return "pgsql";
+        case 5900: return "vnc";
+        case 6379: return "redis";
+        case 8080: return "http-alt";
+        case 8443: return "https-alt";
+        case 9200: return "elastic";
+        case 27017: return "mongodb";
+        default:   return NULL;
+    }
+}
+
+/* Format one endpoint: "addr:port" or "addr:port(svc)" */
+static void fmt_ep(char *out, size_t sz, const char *addr, guint16 port)
+{
+    const char *svc = tcp_service_name(port);
+    if (svc)
+        g_snprintf(out, sz, "%s:%u(%s)", addr, port, svc);
+    else
+        g_snprintf(out, sz, "%s:%u", addr, port);
+}
+
+/* ----------------------------------------------------------------
  * Reports directory
  * ---------------------------------------------------------------- */
 
@@ -159,6 +210,35 @@ char *pdf_export_summary(const collection_result_t *result,
     cairo_move_to(cr, 50, y);
     cairo_show_text(cr, BRAND_NAME " " PLUGIN_VERSION_STR " \xe2\x80\x94 Summary Report");
     y += 30;
+
+    /* Project Information */
+    renderer_set_font(cr, "sans-serif",
+                      CAIRO_FONT_SLANT_NORMAL,
+                      CAIRO_FONT_WEIGHT_BOLD, 11.0);
+    cairo_set_source_rgb(cr, CLR_PRIMARY_R, CLR_PRIMARY_G, CLR_PRIMARY_B);
+    cairo_move_to(cr, 50, y);
+    cairo_show_text(cr, "Project Information");
+    y += 5;
+    cairo_set_line_width(cr, 0.5);
+    cairo_move_to(cr, 50, y);
+    cairo_line_to(cr, paper->width_pt - 50, y);
+    cairo_stroke(cr);
+    y += 12;
+
+    renderer_set_font(cr, "sans-serif",
+                      CAIRO_FONT_SLANT_NORMAL,
+                      CAIRO_FONT_WEIGHT_NORMAL, 10.0);
+    cairo_set_source_rgb(cr, 0.2, 0.2, 0.2);
+    if (cfg && cfg->desc_line1 && *cfg->desc_line1) {
+        cairo_move_to(cr, 50, y); cairo_show_text(cr, cfg->desc_line1); y += 14;
+    }
+    if (cfg && cfg->desc_line2 && *cfg->desc_line2) {
+        cairo_move_to(cr, 50, y); cairo_show_text(cr, cfg->desc_line2); y += 14;
+    }
+    if (cfg && cfg->desc_line3 && *cfg->desc_line3) {
+        cairo_move_to(cr, 50, y); cairo_show_text(cr, cfg->desc_line3); y += 14;
+    }
+    y += 14;
 
     /* Basic statistics */
     renderer_set_font(cr, "sans-serif",
@@ -546,6 +626,34 @@ char *pdf_export_detailed(const collection_result_t *result,
         snprintf(vbuf, sizeof(vbuf), "%u pairs",
                  g_hash_table_size(result->comm_pair_table));
         KV_LINE("Comm pairs:", vbuf);
+
+        /* ---- Project ---- */
+        if (cfg &&
+            ((cfg->desc_line1 && *cfg->desc_line1) ||
+             (cfg->desc_line2 && *cfg->desc_line2) ||
+             (cfg->desc_line3 && *cfg->desc_line3))) {
+            SECTION_HEADING("Project");
+
+            /* If the line contains ':', split at first ':' — label (bold) : value */
+            #define PROJ_KV(text) do { \
+                const char *_p = strchr((text), ':'); \
+                if (_p) { \
+                    char _lbl[64] = {0}; \
+                    size_t _ll = (size_t)(_p - (text)); \
+                    if (_ll > 62) _ll = 62; \
+                    memcpy(_lbl, (text), _ll); \
+                    _lbl[_ll] = ':'; \
+                    const char *_v = _p + 1; while (*_v == ' ') _v++; \
+                    KV_LINE(_lbl, _v); \
+                } else { KV_LINE("", (text)); } \
+            } while(0)
+
+            if (cfg->desc_line1 && *cfg->desc_line1) PROJ_KV(cfg->desc_line1);
+            if (cfg->desc_line2 && *cfg->desc_line2) PROJ_KV(cfg->desc_line2);
+            if (cfg->desc_line3 && *cfg->desc_line3) PROJ_KV(cfg->desc_line3);
+
+            #undef PROJ_KV
+        }
 
         #undef KV_LINE
         #undef SECTION_HEADING
@@ -1735,6 +1843,124 @@ char *pdf_export_detailed(const collection_result_t *result,
                 y += 170;
             }
         }
+
+        /* ---- 12.4 + 12.5: Top 10 Connections ---- */
+        {
+            GList *streams = collector_top_streams_by_bytes(
+                                 (collection_result_t *)result, 10);
+            int nstreams = (int)g_list_length(streams);
+
+            if (nstreams > 0) {
+                /* 12.4 Throughput & Response Time */
+                if (y + (nstreams + 3) * 18 + 40 > paper->height_pt - margin) {
+                    FINISH_PAGE();
+                    NEW_SECTION_PAGE("12. TCP Analysis (cont.)");
+                }
+
+                const char *th4[] = {"Connection", "Pkts", "Data",
+                                     "Throughput", "RTT"};
+                /* Connection gets wide column; numeric cols compact */
+                static const double ratios4[] = {0.48, 0.10, 0.14, 0.16, 0.12};
+                char ***rows4 = (char ***)g_new0(gpointer, nstreams);
+                int ri = 0;
+                for (GList *l = streams; l; l = l->next, ri++) {
+                    tcp_stream_rtt_t *sr = (tcp_stream_rtt_t *)l->data;
+                    rows4[ri] = (char **)g_new0(gpointer, 5);
+
+                    /* Format connection as "addr_a:port(svc) \xe2\x86\x94 addr_b:port(svc)" */
+                    char ep_a[80], ep_b[80];
+                    if (sr->addr_a[0]) {
+                        fmt_ep(ep_a, sizeof(ep_a), sr->addr_a, sr->port_a);
+                        fmt_ep(ep_b, sizeof(ep_b), sr->addr_b, sr->port_b);
+                    } else {
+                        /* Fallback: use legacy endpoints string */
+                        g_strlcpy(ep_a, sr->endpoints ? sr->endpoints : "?", sizeof(ep_a));
+                        ep_b[0] = '\0';
+                    }
+                    if (ep_b[0])
+                        rows4[ri][0] = g_strdup_printf("%s \xe2\x86\x94 %s", ep_a, ep_b);
+                    else
+                        rows4[ri][0] = g_strdup(ep_a);
+
+                    rows4[ri][1] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->packets);
+
+                    char data_buf[32];
+                    format_bytes_str(sr->bytes, data_buf, sizeof(data_buf));
+                    rows4[ri][2] = g_strdup(data_buf);
+
+                    double dur = sr->last_time - sr->first_time;
+                    if (dur > 0.0) {
+                        double bps = (double)sr->bytes / dur;
+                        if (bps >= 1048576.0)
+                            rows4[ri][3] = g_strdup_printf("%.1f MB/s", bps / 1048576.0);
+                        else if (bps >= 1024.0)
+                            rows4[ri][3] = g_strdup_printf("%.1f KB/s", bps / 1024.0);
+                        else
+                            rows4[ri][3] = g_strdup_printf("%.0f B/s", bps);
+                    } else {
+                        rows4[ri][3] = g_strdup("\xe2\x80\x94");
+                    }
+
+                    if (sr->rtt_samples > 0) {
+                        double avg_ms = (sr->rtt_sum / (double)sr->rtt_samples) * 1000.0;
+                        rows4[ri][4] = g_strdup_printf("%.1f ms", avg_ms);
+                    } else {
+                        rows4[ri][4] = g_strdup("\xe2\x80\x94");
+                    }
+                }
+                table_def_t tbl4 = {th4, 5, (const char ***)rows4, nstreams, ratios4};
+                y = renderer_draw_table(cr,
+                    "12.4 Top 10 Connections \xe2\x80\x94 Throughput & Response Time",
+                    &tbl4, margin, y, content_w);
+                y += 18;
+                for (int i = 0; i < nstreams; i++) {
+                    for (int c = 0; c < 5; c++) g_free(rows4[i][c]);
+                    g_free(rows4[i]);
+                }
+                g_free(rows4);
+
+                /* 12.5 TCP Flag Usage */
+                if (y + (nstreams + 3) * 18 + 40 > paper->height_pt - margin) {
+                    FINISH_PAGE();
+                    NEW_SECTION_PAGE("12. TCP Analysis (cont.)");
+                }
+
+                const char *th5[] = {"Connection", "SYN", "FIN", "RST", "ACK", "PSH"};
+                /* Connection wide; 5 flag cols share the remainder equally */
+                static const double ratios5[] = {0.48, 0.104, 0.104, 0.104, 0.104, 0.104};
+                char ***rows5 = (char ***)g_new0(gpointer, nstreams);
+                ri = 0;
+                for (GList *l = streams; l; l = l->next, ri++) {
+                    tcp_stream_rtt_t *sr = (tcp_stream_rtt_t *)l->data;
+                    rows5[ri] = (char **)g_new0(gpointer, 6);
+
+                    char ep_a[80], ep_b[80];
+                    if (sr->addr_a[0]) {
+                        fmt_ep(ep_a, sizeof(ep_a), sr->addr_a, sr->port_a);
+                        fmt_ep(ep_b, sizeof(ep_b), sr->addr_b, sr->port_b);
+                        rows5[ri][0] = g_strdup_printf("%s \xe2\x86\x94 %s", ep_a, ep_b);
+                    } else {
+                        rows5[ri][0] = g_strdup(sr->endpoints ? sr->endpoints : "?");
+                    }
+                    rows5[ri][1] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->flag_syn);
+                    rows5[ri][2] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->flag_fin);
+                    rows5[ri][3] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->flag_rst);
+                    rows5[ri][4] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->flag_ack);
+                    rows5[ri][5] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->flag_psh);
+                }
+                table_def_t tbl5 = {th5, 6, (const char ***)rows5, nstreams, ratios5};
+                y = renderer_draw_table(cr,
+                    "12.5 Top 10 Connections \xe2\x80\x94 TCP Flag Usage",
+                    &tbl5, margin, y, content_w);
+                y += 18;
+                for (int i = 0; i < nstreams; i++) {
+                    for (int c = 0; c < 6; c++) g_free(rows5[i][c]);
+                    g_free(rows5[i]);
+                }
+                g_free(rows5);
+            }
+            g_list_free(streams);
+        }
     }
     FINISH_PAGE();
     tcp_done:
@@ -1983,6 +2209,131 @@ static void draw_annotation_sidebar(cairo_t *cr,
     }
 }
 
+/*
+ * count_wrapped_lines — measure how many lines draw_wrapped_text would produce
+ * for the given text, column width, and font size.  Mirrors the word-wrap logic
+ * without calling any cairo drawing functions (only renderer_text_width).
+ */
+static int count_wrapped_lines(cairo_t *cr, const char *text,
+                                double max_w, double font_size)
+{
+    if (!text || !text[0]) return 0;
+    renderer_set_font(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
+                      CAIRO_FONT_WEIGHT_NORMAL, font_size);
+    char *dup = g_strdup(text);
+    char *p   = dup;
+    char line_buf[512];
+    line_buf[0] = '\0';
+    int lines = 0;
+
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        char *word_start = p;
+        while (*p && *p != ' ' && *p != '\n') p++;
+        gboolean newline = (*p == '\n');
+        char saved = *p;
+        *p = '\0';
+
+        char test[512];
+        if (line_buf[0])
+            snprintf(test, sizeof(test), "%s %s", line_buf, word_start);
+        else
+            snprintf(test, sizeof(test), "%s", word_start);
+
+        if (renderer_text_width(cr, test) > max_w && line_buf[0]) {
+            lines++;
+            snprintf(line_buf, sizeof(line_buf), "%s", word_start);
+        } else {
+            snprintf(line_buf, sizeof(line_buf), "%s", test);
+        }
+
+        *p = saved;
+        if (newline && *p) {
+            p++;
+            lines++;
+            line_buf[0] = '\0';
+        }
+    }
+    if (line_buf[0]) lines++;
+
+    g_free(dup);
+    return lines;
+}
+
+/*
+ * draw_annotation_below — renders the annotation as a horizontal strip with
+ * three labeled columns: Source | Data Points | How to Read.
+ * Height is computed dynamically so that all content fits.
+ * Returns the new y (below the strip + 4 pt gap).
+ */
+static double draw_annotation_below(cairo_t *cr,
+                                     double x, double y,
+                                     double width,
+                                     const annotation_t *ann)
+{
+    double pad    = 5.0;
+    double col_w  = (width - pad) / 3.0;
+    double cw     = col_w - 2 * pad;
+    double label_h = 10.0;   /* bold heading line */
+    double line_h  = 9.5;    /* body text line height */
+
+    /* Measure each column to compute the required strip height */
+    const char *texts[] = { ann->source, ann->datapoints, ann->interpretation };
+    double max_body_h = 0;
+    for (int i = 0; i < 3; i++) {
+        if (texts[i] && texts[i][0]) {
+            int lines = count_wrapped_lines(cr, texts[i], cw, 7.0);
+            double bh  = lines * line_h;
+            if (bh > max_body_h) max_body_h = bh;
+        }
+    }
+
+    double strip_h = pad + label_h + max_body_h + pad;
+    if (strip_h < 58.0) strip_h = 58.0;   /* never smaller than original */
+
+    /* Background */
+    cairo_set_source_rgba(cr, 0.95, 0.96, 0.98, 1.0);
+    cairo_rectangle(cr, x, y, width, strip_h);
+    cairo_fill(cr);
+
+    /* Border */
+    cairo_set_source_rgb(cr, 0.75, 0.80, 0.85);
+    cairo_set_line_width(cr, 0.6);
+    cairo_rectangle(cr, x, y, width, strip_h);
+    cairo_stroke(cr);
+
+    /* Vertical dividers */
+    for (int i = 1; i <= 2; i++) {
+        double lx = x + i * col_w;
+        cairo_move_to(cr, lx, y + 2);
+        cairo_line_to(cr, lx, y + strip_h - 2);
+        cairo_stroke(cr);
+    }
+
+    /* Labels + content for each column */
+    static const char *labels[] = { "Source:", "Data Points:", "How to Read:" };
+
+    for (int i = 0; i < 3; i++) {
+        double cx = x + i * col_w + pad;
+        double ty = y + pad + 8;
+
+        renderer_set_font(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
+                          CAIRO_FONT_WEIGHT_BOLD, 7.5);
+        cairo_set_source_rgb(cr, 0.17, 0.48, 0.71);
+        cairo_move_to(cr, cx, ty);
+        cairo_show_text(cr, labels[i]);
+        ty += label_h;
+
+        if (texts[i] && texts[i][0]) {
+            cairo_set_source_rgb(cr, 0.20, 0.20, 0.20);
+            draw_wrapped_text(cr, texts[i], cx, ty, cw, 7.0, line_h);
+        }
+    }
+
+    return y + strip_h + 4;
+}
+
 /* Annotations for sections with a single sidebar */
 static const annotation_t ann_matrix = {
     "Wireshark fields: ip.src + ip.dst pairs, aggregated per conversation.",
@@ -2148,6 +2499,40 @@ static const annotation_t ann_tcp_segment = {
     "acknowledgment-heavy traffic."
 };
 
+static const annotation_t ann_ip_dscp = {
+    "Wireshark field: ip.dsfield.dscp.",
+    "DSCP Distribution pie chart.",
+    "Differentiated Services Code Point (DSCP) values define QoS traffic "
+    "classes. CS0 (default) is normal traffic; EF (Expedited Forwarding) "
+    "is for low-latency flows; AF classes indicate enterprise QoS markings. "
+    "Non-zero DSCP in consumer traffic can indicate VoIP or video streaming."
+};
+
+static const annotation_t ann_tcp_opts = {
+    "Wireshark fields: tcp.options.* extracted from SYN packets.",
+    "TCP option presence across observed SYN packets.",
+    "Options negotiated during SYN exchange apply for the connection lifetime. "
+    "MSS sets the maximum payload per segment. Window Scale (WS) allows windows "
+    "larger than 64 KB. SACK Permitted enables selective acknowledgment, reducing "
+    "retransmissions. Timestamps enable RTT measurement and PAWS protection."
+};
+
+static const annotation_t ann_tcp_throughput = {
+    "Wireshark: per-stream packet/byte counts, first/last packet timestamps.",
+    "Top 10 connections by bytes: endpoint pair, packets, data, throughput, RTT.",
+    "Throughput = bytes / connection duration. Low RTT with high throughput is ideal. "
+    "Long durations with modest data may indicate long-polling or keep-alive sessions. "
+    "RTT \xe2\x80\x94 is shown when no SYN/SYN-ACK exchange was observed in the capture."
+};
+
+static const annotation_t ann_tcp_flags = {
+    "Wireshark fields: tcp.flags.syn, .fin, .rst, .ack, .push per stream.",
+    "Top 10 connections by bytes: flag counts per endpoint pair.",
+    "SYN=1, SYN-ACK=1 per connection is normal. Multiple SYNs suggest retransmission. "
+    "RST > 0 means at least one side abruptly terminated. ACK count roughly matches "
+    "packet count. High PSH count indicates many application-layer writes (common in HTTP)."
+};
+
 char *pdf_export_annotated(const collection_result_t *result,
                            const reporter_config_t *cfg,
                            const paper_size_t *paper,
@@ -2156,7 +2541,7 @@ char *pdf_export_annotated(const collection_result_t *result,
     char *path;
     cairo_surface_t *surface;
     cairo_t *cr;
-    double y, y_section_top, y_ann_split;
+    double y, y_section_top, y_ann_split, y_dscp_top = 0.0;
     double margin     = 50.0;
     double full_w     = paper->width_pt - 2 * margin;
     double gap        = 10.0;
@@ -2209,13 +2594,25 @@ char *pdf_export_annotated(const collection_result_t *result,
         y_ann_split = y; \
     } while(0)
 
+    /* Smart sidebar: use right-side annotation when there is enough vertical room
+     * (>= 80 pt); otherwise fall back to a full-width strip below the content. */
     #define ANN_SIDEBAR(ann_ptr) do { \
-        draw_annotation_sidebar(cr, annot_x, y_section_top, annot_w, \
-                                paper->height_pt - margin - 20, (ann_ptr)); \
+        double _sbar_h = (paper->height_pt - margin - 20) - y_section_top; \
+        if (_sbar_h >= 80) { \
+            draw_annotation_sidebar(cr, annot_x, y_section_top, annot_w, \
+                                    paper->height_pt - margin - 20, (ann_ptr)); \
+        } else { \
+            y = draw_annotation_below(cr, margin, y + 8, full_w, (ann_ptr)); \
+        } \
     } while(0)
 
     #define ANN_SIDEBAR_RANGE(ann_ptr, ytop, ybot) do { \
-        draw_annotation_sidebar(cr, annot_x, (ytop), annot_w, (ybot), (ann_ptr)); \
+        double _rh = (ybot) - (ytop); \
+        if (_rh >= 80) { \
+            draw_annotation_sidebar(cr, annot_x, (ytop), annot_w, (ybot), (ann_ptr)); \
+        } else { \
+            y = draw_annotation_below(cr, margin, y + 8, full_w, (ann_ptr)); \
+        } \
     } while(0)
 
     #define ANN_PAGE_END() do { \
@@ -2259,7 +2656,7 @@ char *pdf_export_annotated(const collection_result_t *result,
         } while (0)
 
         #define AHEADING(text) do { \
-            y += 4; \
+            y += 14; \
             renderer_set_font(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, \
                               CAIRO_FONT_WEIGHT_BOLD, 9.0); \
             cairo_set_source_rgb(cr, 0.17, 0.48, 0.71); \
@@ -2357,6 +2754,34 @@ char *pdf_export_annotated(const collection_result_t *result,
                  g_hash_table_size(result->tcp_port_table),
                  g_hash_table_size(result->udp_port_table));
         AKV("Ports seen:", vbuf);
+
+        /* ---- Project ---- */
+        if (cfg &&
+            ((cfg->desc_line1 && *cfg->desc_line1) ||
+             (cfg->desc_line2 && *cfg->desc_line2) ||
+             (cfg->desc_line3 && *cfg->desc_line3))) {
+            AHEADING("Project");
+
+            /* If the line contains ':', split at first ':' — label (bold) : value */
+            #define APROJ_KV(text) do { \
+                const char *_p = strchr((text), ':'); \
+                if (_p) { \
+                    char _lbl[64] = {0}; \
+                    size_t _ll = (size_t)(_p - (text)); \
+                    if (_ll > 62) _ll = 62; \
+                    memcpy(_lbl, (text), _ll); \
+                    _lbl[_ll] = ':'; \
+                    const char *_v = _p + 1; while (*_v == ' ') _v++; \
+                    AKV(_lbl, _v); \
+                } else { AKV("", (text)); } \
+            } while(0)
+
+            if (cfg->desc_line1 && *cfg->desc_line1) APROJ_KV(cfg->desc_line1);
+            if (cfg->desc_line2 && *cfg->desc_line2) APROJ_KV(cfg->desc_line2);
+            if (cfg->desc_line3 && *cfg->desc_line3) APROJ_KV(cfg->desc_line3);
+
+            #undef APROJ_KV
+        }
 
         #undef AKV
         #undef AHEADING
@@ -3040,6 +3465,35 @@ char *pdf_export_annotated(const collection_result_t *result,
             g_ptr_array_free(protos, TRUE);
         }
 
+        /* DSCP pie chart */
+        y_dscp_top = y;
+        {
+            GHashTableIter iter; gpointer key, value;
+            int n = 0; pie_item_t items[10];
+            GPtrArray *dscp_arr = g_ptr_array_new();
+            if (result->ip_dsfield_table) {
+                g_hash_table_iter_init(&iter, result->ip_dsfield_table);
+                while (g_hash_table_iter_next(&iter, &key, &value))
+                    g_ptr_array_add(dscp_arr, key);
+            }
+            for (guint i = 0; i < dscp_arr->len && n < 10; i++) {
+                guint dscp = GPOINTER_TO_UINT(dscp_arr->pdata[i]);
+                guint64 *c = (guint64 *)g_hash_table_lookup(
+                    result->ip_dsfield_table, dscp_arr->pdata[i]);
+                if (c && *c > 0) {
+                    items[n].label = collector_dscp_name(dscp);
+                    items[n].value = (double)*c;
+                    n++;
+                }
+            }
+            if (n > 0) {
+                renderer_draw_pie_chart(cr, "DSCP Distribution",
+                                        items, n, margin, y, content_w, 180);
+                y += 195;
+            }
+            g_ptr_array_free(dscp_arr, TRUE);
+        }
+
         y_ann_split = y;
 
         /* TTL distribution */
@@ -3079,7 +3533,8 @@ char *pdf_export_annotated(const collection_result_t *result,
                                         titems, tn, margin, y, content_w, 180);
         }
     }
-    ANN_SIDEBAR_RANGE(&ann_ip_frag_proto, y_section_top, y_ann_split - 4);
+    ANN_SIDEBAR_RANGE(&ann_ip_frag_proto, y_section_top, y_dscp_top - 4);
+    ANN_SIDEBAR_RANGE(&ann_ip_dscp, y_dscp_top, y_ann_split - 4);
     ANN_SIDEBAR_RANGE(&ann_ip_ttl, y_ann_split, paper->height_pt - margin - 20);
     ANN_PAGE_END();
 
@@ -3102,8 +3557,8 @@ char *pdf_export_annotated(const collection_result_t *result,
         /* TCP Summary table */
         {
             const char *thdrs[] = {"Metric", "Value"};
-            char **metric_rows[10];
-            char row_buf[10][2][64];
+            char **metric_rows[12];
+            char row_buf[12][2][64];
             int nrows = 0;
 
             #define ATCP(label, fmt, ...) do { \
@@ -3121,6 +3576,16 @@ char *pdf_export_annotated(const collection_result_t *result,
             ATCP("SYN Packets", "%" G_GUINT64_FORMAT, result->tcp_syn_count);
             ATCP("FIN Packets", "%" G_GUINT64_FORMAT, result->tcp_fin_count);
             ATCP("RST Packets", "%" G_GUINT64_FORMAT, result->tcp_rst_count);
+            if (result->tcp_window_count > 0) {
+                ATCP("Window Size (Min / Max / Avg)", "%.0f / %.0f / %.0f bytes",
+                     result->tcp_window_min, result->tcp_window_max,
+                     result->tcp_window_sum / result->tcp_window_count);
+            }
+            if (result->tcp_seglen_count > 0) {
+                ATCP("Segment Length (Min / Max / Avg)", "%.0f / %.0f / %.0f bytes",
+                     result->tcp_seglen_min, result->tcp_seglen_max,
+                     result->tcp_seglen_sum / result->tcp_seglen_count);
+            }
             #undef ATCP
 
             if (nrows > 0) {
@@ -3186,8 +3651,176 @@ char *pdf_export_annotated(const collection_result_t *result,
         ANN_SIDEBAR_RANGE(&ann_tcp_summary, y_tcp_sum_top, y_tcp_win_top - 4);
         ANN_SIDEBAR_RANGE(&ann_tcp_window, y_tcp_win_top, y_tcp_seg_top - 4);
         ANN_SIDEBAR_RANGE(&ann_tcp_segment, y_tcp_seg_top, paper->height_pt - margin - 20);
+        ANN_PAGE_END();
+
+        /* ---- 12.1 TCP Options Negotiated (continuation page) ---- */
+        if (result->tcp_opt_syn_packets > 0) {
+            static const struct { guint8 kind; const char *name; } known_opts[] = {
+                {  2, "MSS (Maximum Segment Size)" },
+                {  3, "Window Scale" },
+                {  4, "SACK Permitted" },
+                {  5, "SACK" },
+                {  8, "Timestamps" },
+                { 30, "Multipath TCP (MPTCP)" },
+                { 28, "User Timeout" },
+                { 34, "TCP Fast Open" },
+                {  1, "NOP (No-Operation)" },
+                {  0, "EOL (End of Option List)" },
+            };
+            int nk = (int)(sizeof(known_opts) / sizeof(known_opts[0]));
+            const char *ohdrs[] = {"Option", "SYN Packets", "% of SYN"};
+            int orows_n = 0;
+            char ***orows = (char ***)g_new0(gpointer, nk);
+
+            for (int i = 0; i < nk; i++) {
+                guint64 cnt = result->tcp_opt_counts[known_opts[i].kind];
+                if (cnt == 0) continue;
+                double pct = (double)cnt / result->tcp_opt_syn_packets * 100.0;
+                orows[orows_n] = (char **)g_new0(gpointer, 3);
+                orows[orows_n][0] = g_strdup(known_opts[i].name);
+                orows[orows_n][1] = g_strdup_printf("%" G_GUINT64_FORMAT, cnt);
+                orows[orows_n][2] = g_strdup_printf("%.1f%%", pct);
+                orows_n++;
+            }
+            if (orows_n > 0) {
+                ANN_NEW_PAGE("12. TCP Analysis (cont.)");
+                table_def_t otbl = {ohdrs, 3, (const char ***)orows, orows_n};
+                renderer_draw_table(cr,
+                    "12.1 TCP Options Negotiated (SYN packets)",
+                    &otbl, margin, y, content_w);
+                y += (orows_n + 2) * 18 + 28;
+                ANN_SIDEBAR(&ann_tcp_opts);
+                ANN_PAGE_END();
+            }
+            for (int i = 0; i < orows_n; i++) {
+                for (int c = 0; c < 3; c++) g_free(orows[i][c]);
+                g_free(orows[i]);
+            }
+            g_free(orows);
+        }
+
+        /* ---- 12.4 + 12.5 Top 10 Connections (full-width, annotation below) ---- */
+        {
+            GList *streams = collector_top_streams_by_bytes(
+                                 (collection_result_t *)result, 10);
+            int nstreams = (int)g_list_length(streams);
+
+            if (nstreams > 0) {
+                /* Estimate heights: table + annotation-below strip (62+8 pad) */
+                double tbl_h = (nstreams + 3) * 18 + 40;
+                double ann_h = 70.0;  /* strip_h(58) + pad(4) + gap(8) */
+
+                ANN_NEW_PAGE("12. TCP Analysis (cont.)");
+
+                /* ---- 12.4 Throughput & Response Time — full page width ---- */
+                const char *th4[] = {"Connection", "Pkts", "Data",
+                                     "Throughput", "RTT"};
+                static const double ratios4[] = {0.48, 0.10, 0.14, 0.16, 0.12};
+                char ***rows4 = (char ***)g_new0(gpointer, nstreams);
+                int ri = 0;
+                for (GList *l = streams; l; l = l->next, ri++) {
+                    tcp_stream_rtt_t *sr = (tcp_stream_rtt_t *)l->data;
+                    rows4[ri] = (char **)g_new0(gpointer, 5);
+
+                    char ep_a[80], ep_b[80];
+                    if (sr->addr_a[0]) {
+                        fmt_ep(ep_a, sizeof(ep_a), sr->addr_a, sr->port_a);
+                        fmt_ep(ep_b, sizeof(ep_b), sr->addr_b, sr->port_b);
+                    } else {
+                        g_strlcpy(ep_a, sr->endpoints ? sr->endpoints : "?", sizeof(ep_a));
+                        ep_b[0] = '\0';
+                    }
+                    if (ep_b[0])
+                        rows4[ri][0] = g_strdup_printf("%s \xe2\x86\x94 %s", ep_a, ep_b);
+                    else
+                        rows4[ri][0] = g_strdup(ep_a);
+
+                    rows4[ri][1] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->packets);
+
+                    char data_buf[32];
+                    format_bytes_str(sr->bytes, data_buf, sizeof(data_buf));
+                    rows4[ri][2] = g_strdup(data_buf);
+
+                    double dur = sr->last_time - sr->first_time;
+                    if (dur > 0.0) {
+                        double bps = (double)sr->bytes / dur;
+                        if (bps >= 1048576.0)
+                            rows4[ri][3] = g_strdup_printf("%.1f MB/s", bps / 1048576.0);
+                        else if (bps >= 1024.0)
+                            rows4[ri][3] = g_strdup_printf("%.1f KB/s", bps / 1024.0);
+                        else
+                            rows4[ri][3] = g_strdup_printf("%.0f B/s", bps);
+                    } else {
+                        rows4[ri][3] = g_strdup("\xe2\x80\x94");
+                    }
+
+                    if (sr->rtt_samples > 0) {
+                        double avg_ms = (sr->rtt_sum / (double)sr->rtt_samples) * 1000.0;
+                        rows4[ri][4] = g_strdup_printf("%.1f ms", avg_ms);
+                    } else {
+                        rows4[ri][4] = g_strdup("\xe2\x80\x94");
+                    }
+                }
+                table_def_t tbl4 = {th4, 5, (const char ***)rows4, nstreams, ratios4};
+                y = renderer_draw_table(cr,
+                    "12.4 Top 10 Connections \xe2\x80\x94 Throughput & Response Time",
+                    &tbl4, margin, y, full_w);
+                y = draw_annotation_below(cr, margin, y + 8, full_w,
+                                          &ann_tcp_throughput);
+                y += 14;
+                for (int i = 0; i < nstreams; i++) {
+                    for (int c = 0; c < 5; c++) g_free(rows4[i][c]);
+                    g_free(rows4[i]);
+                }
+                g_free(rows4);
+
+                /* 12.5 — new page if needed */
+                if (y + tbl_h + ann_h > paper->height_pt - margin) {
+                    ANN_PAGE_END();
+                    ANN_NEW_PAGE("12. TCP Analysis (cont.)");
+                }
+
+                /* ---- 12.5 TCP Flag Usage — full page width ---- */
+                const char *th5[] = {"Connection", "SYN", "FIN", "RST", "ACK", "PSH"};
+                static const double ratios5[] = {0.48, 0.104, 0.104, 0.104, 0.104, 0.104};
+                char ***rows5 = (char ***)g_new0(gpointer, nstreams);
+                ri = 0;
+                for (GList *l = streams; l; l = l->next, ri++) {
+                    tcp_stream_rtt_t *sr = (tcp_stream_rtt_t *)l->data;
+                    rows5[ri] = (char **)g_new0(gpointer, 6);
+
+                    char ep_a[80], ep_b[80];
+                    if (sr->addr_a[0]) {
+                        fmt_ep(ep_a, sizeof(ep_a), sr->addr_a, sr->port_a);
+                        fmt_ep(ep_b, sizeof(ep_b), sr->addr_b, sr->port_b);
+                        rows5[ri][0] = g_strdup_printf("%s \xe2\x86\x94 %s", ep_a, ep_b);
+                    } else {
+                        rows5[ri][0] = g_strdup(sr->endpoints ? sr->endpoints : "?");
+                    }
+                    rows5[ri][1] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->flag_syn);
+                    rows5[ri][2] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->flag_fin);
+                    rows5[ri][3] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->flag_rst);
+                    rows5[ri][4] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->flag_ack);
+                    rows5[ri][5] = g_strdup_printf("%" G_GUINT64_FORMAT, sr->flag_psh);
+                }
+                table_def_t tbl5 = {th5, 6, (const char ***)rows5, nstreams, ratios5};
+                y = renderer_draw_table(cr,
+                    "12.5 Top 10 Connections \xe2\x80\x94 TCP Flag Usage",
+                    &tbl5, margin, y, full_w);
+                y = draw_annotation_below(cr, margin, y + 8, full_w,
+                                          &ann_tcp_flags);
+                y += 14;
+                for (int i = 0; i < nstreams; i++) {
+                    for (int c = 0; c < 6; c++) g_free(rows5[i][c]);
+                    g_free(rows5[i]);
+                }
+                g_free(rows5);
+
+                ANN_PAGE_END();
+            }
+            g_list_free(streams);
+        }
     }
-    ANN_PAGE_END();
     ann_tcp_done:
     ;
 
@@ -4529,9 +5162,15 @@ char *pdf_export_wifi_annotated(const wifi_collection_result_t *result,
         y_section_top = y; \
     } while(0)
 
+    /* Smart sidebar — same logic as ANN_SIDEBAR */
     #define WANN_SIDEBAR(ann_ptr) do { \
-        draw_annotation_sidebar(cr, annot_x, y_section_top, annot_w, \
-                                paper->height_pt - margin - 20, (ann_ptr)); \
+        double _sbar_h = (paper->height_pt - margin - 20) - y_section_top; \
+        if (_sbar_h >= 80) { \
+            draw_annotation_sidebar(cr, annot_x, y_section_top, annot_w, \
+                                    paper->height_pt - margin - 20, (ann_ptr)); \
+        } else { \
+            y = draw_annotation_below(cr, margin, y + 8, full_w, (ann_ptr)); \
+        } \
     } while(0)
 
     #define WANN_PAGE_END() do { \

@@ -116,12 +116,24 @@ typedef struct {
 /* Per-stream TCP RTT stats */
 typedef struct {
     guint32  stream_id;
-    char    *endpoints;     /* "src_ip:port -> dst_ip:port" */
+    char    *endpoints;     /* "src_ip:port <-> dst_ip:port" (legacy, for compat) */
+    char     addr_a[64];    /* canonical "lower" endpoint address */
+    char     addr_b[64];    /* canonical "higher" endpoint address */
+    guint16  port_a;
+    guint16  port_b;
     double   rtt_min;
     double   rtt_max;
     double   rtt_sum;
     guint64  rtt_samples;
     guint64  packets;
+    guint64  bytes;         /* TCP payload bytes (both directions) */
+    double   first_time;    /* epoch seconds of first packet */
+    double   last_time;     /* epoch seconds of last packet */
+    guint64  flag_syn;
+    guint64  flag_fin;
+    guint64  flag_rst;
+    guint64  flag_ack;
+    guint64  flag_psh;
 } tcp_stream_rtt_t;
 
 /* HTTP info */
@@ -315,6 +327,7 @@ GList *collector_top_http_hosts(collection_result_t *r, guint top_n);
 GList *collector_top_http_status(collection_result_t *r, guint top_n);
 GList *collector_top_comm_pairs(collection_result_t *r, guint top_n);
 GList *collector_top_stream_rtts(collection_result_t *r, guint top_n);
+GList *collector_top_streams_by_bytes(collection_result_t *r, guint top_n);
 GList *collector_top_tls_snis(collection_result_t *r, guint top_n);
 GList *collector_top_tls_ciphers_selected(collection_result_t *r, guint top_n);
 GList *collector_top_tls_ciphers_offered(collection_result_t *r, guint top_n);

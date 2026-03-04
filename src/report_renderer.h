@@ -59,10 +59,11 @@ void renderer_draw_pie_chart(cairo_t *cr, const char *title,
  * Table
  * ---------------------------------------------------------------- */
 typedef struct {
-    const char **headers;   /* array of column titles */
+    const char **headers;       /* array of column titles */
     int          n_cols;
-    const char ***rows;     /* array of row arrays */
+    const char ***rows;         /* array of row arrays */
     int          n_rows;
+    const double *col_ratios;   /* optional col width fractions (sum=1.0), NULL=equal */
 } table_def_t;
 
 double renderer_draw_table(cairo_t *cr, const char *title,

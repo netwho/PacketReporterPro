@@ -31,7 +31,11 @@ reporter_config_t *config_reader_load(void)
 {
     reporter_config_t *cfg = g_new0(reporter_config_t, 1);
     char *dir  = config_reader_get_dir();
-    char *logo_path = g_build_filename(dir, "Logo.png", NULL);
+    /* Prefer Logo_custom.png (user-picked) over Logo.png (factory default) */
+    char *logo_custom = g_build_filename(dir, "Logo_custom.png", NULL);
+    char *logo_default = g_build_filename(dir, "Logo.png", NULL);
+    char *logo_path = g_file_test(logo_custom, G_FILE_TEST_EXISTS)
+                      ? logo_custom : logo_default;
     char *desc_path = g_build_filename(dir, "packet_reporter.txt", NULL);
 
     /* Load logo PNG via Cairo */
@@ -89,7 +93,8 @@ reporter_config_t *config_reader_load(void)
         cfg->desc_line3 = g_strdup(ts);
     }
 
-    g_free(logo_path);
+    g_free(logo_custom);
+    g_free(logo_default);
     g_free(desc_path);
     g_free(dir);
     return cfg;

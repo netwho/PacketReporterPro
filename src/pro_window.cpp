@@ -43,8 +43,10 @@ ProWindow::ProWindow(QWidget *parent)
     , m_overviewLabel(nullptr)
     , m_coverGroup(nullptr)
     , m_logoPreview(nullptr)
+    , m_logoStatus(nullptr)
     , m_btnChooseLogo(nullptr)
     , m_btnClearLogo(nullptr)
+    , m_btnDefaultLogo(nullptr)
     , m_editLine1(nullptr)
     , m_editLine2(nullptr)
     , m_editLine3(nullptr)
@@ -186,21 +188,32 @@ void ProWindow::createCoverSettingsGroup()
     m_logoPreview->setText("No logo");
     logoRow->addWidget(m_logoPreview);
 
-    m_btnChooseLogo = new QPushButton("Choose Logo...", m_coverGroup);
-    m_btnClearLogo  = new QPushButton("Clear", m_coverGroup);
+    m_btnChooseLogo  = new QPushButton("Choose Logo...", m_coverGroup);
+    m_btnClearLogo   = new QPushButton("Clear", m_coverGroup);
+    m_btnDefaultLogo = new QPushButton("Default Logo", m_coverGroup);
     m_btnClearLogo->setEnabled(false);
+    m_btnDefaultLogo->setEnabled(false);
     logoRow->addWidget(m_btnChooseLogo);
     logoRow->addWidget(m_btnClearLogo);
+    logoRow->addWidget(m_btnDefaultLogo);
     logoRow->addStretch();
     outer->addLayout(logoRow);
+
+    /* Dimension hint + status label */
+    m_logoStatus = new QLabel("Recommended: 900 \xc3\x97 300 px (3:1 ratio, PNG/JPG/BMP)",
+                               m_coverGroup);
+    m_logoStatus->setStyleSheet("font-size: 10px; color: #888;");
+    outer->addWidget(m_logoStatus);
 
     connect(m_btnChooseLogo, &QPushButton::clicked,
             this, &ProWindow::onChooseLogoClicked);
     connect(m_btnClearLogo, &QPushButton::clicked,
             this, &ProWindow::onClearLogoClicked);
+    connect(m_btnDefaultLogo, &QPushButton::clicked,
+            this, &ProWindow::onDefaultLogoClicked);
 
     /* Description lines */
-    outer->addWidget(new QLabel("Description (3 lines on cover page):", m_coverGroup));
+    outer->addWidget(new QLabel("Description (3 lines on cover page and page 1):", m_coverGroup));
 
     m_editLine1 = new QLineEdit(m_coverGroup);
     m_editLine1->setPlaceholderText("Line 1 — e.g. Customer name");
@@ -228,8 +241,17 @@ void ProWindow::createCoverSettingsGroup()
 
         if (cfg->logo_loaded) {
             char *dir = config_reader_get_dir();
-            m_logoPath = QString::fromUtf8(dir) + "/Logo.png";
+            /* Prefer Logo_custom.png over Logo.png */
+            QString customPath = QString::fromUtf8(dir) + "/Logo_custom.png";
+            QString defaultPath = QString::fromUtf8(dir) + "/Logo.png";
             g_free(dir);
+            if (QFileInfo::exists(customPath)) {
+                m_logoPath = customPath;
+                m_btnDefaultLogo->setEnabled(true);
+            } else {
+                m_logoPath = defaultPath;
+                m_btnDefaultLogo->setEnabled(false);
+            }
             updateLogoPreview(m_logoPath);
         }
         config_reader_free(cfg);
@@ -495,8 +517,46 @@ void ProWindow::onChooseLogoClicked()
         "Images (*.png *.jpg *.jpeg *.bmp);;All Files (*)");
     if (path.isEmpty()) return;
 
-    m_logoPath = path;
-    updateLogoPreview(path);
+    QImage img(path);
+    if (img.isNull()) {
+        QMessageBox::warning(this, "PacketReporter Pro",
+                             "Could not load the selected image.");
+        return;
+    }
+
+    /* Dimension check — ideal is ~3:1 ratio, min 100px height */
+    int iw = img.width(), ih = img.height();
+    double ratio = ih > 0 ? (double)iw / ih : 0.0;
+    QString dimMsg;
+    if (ih < 100 || iw < 300)
+        dimMsg = QString("Image is %1\xc3\x97%2 px — too small. Recommended: 900\xc3\x97""300 px.")
+                     .arg(iw).arg(ih);
+    else if (ratio < 1.8 || ratio > 8.0)
+        dimMsg = QString("Image is %1\xc3\x97%2 px (ratio %3:1). Recommended: 900\xc3\x97""300 px (3:1).")
+                     .arg(iw).arg(ih).arg(ratio, 0, 'f', 1);
+
+    if (!dimMsg.isEmpty()) {
+        int ans = QMessageBox::question(this, "PacketReporter Pro",
+                      dimMsg + "\n\nUse this image anyway?",
+                      QMessageBox::Yes | QMessageBox::No);
+        if (ans != QMessageBox::Yes) return;
+    }
+
+    /* Convert to PNG and save as Logo_custom.png */
+    char *dir = config_reader_get_dir();
+    g_mkdir_with_parents(dir, 0755);
+    QString customPath = QString::fromUtf8(dir) + "/Logo_custom.png";
+    g_free(dir);
+
+    if (!img.save(customPath, "PNG")) {
+        QMessageBox::warning(this, "PacketReporter Pro",
+                             "Could not save logo to " + customPath);
+        return;
+    }
+
+    m_logoPath = customPath;
+    m_btnDefaultLogo->setEnabled(true);
+    updateLogoPreview(customPath);
     m_btnClearLogo->setEnabled(true);
 }
 
@@ -505,7 +565,26 @@ void ProWindow::onClearLogoClicked()
     m_logoPath.clear();
     m_logoPreview->setPixmap(QPixmap());
     m_logoPreview->setText("No logo");
+    m_logoStatus->setText("Recommended: 900 \xc3\x97 300 px (3:1 ratio, PNG/JPG/BMP)");
+    m_logoStatus->setStyleSheet("font-size: 10px; color: #888;");
     m_btnClearLogo->setEnabled(false);
+}
+
+void ProWindow::onDefaultLogoClicked()
+{
+    char *dir = config_reader_get_dir();
+    QString defaultPath = QString::fromUtf8(dir) + "/Logo.png";
+    g_free(dir);
+
+    if (!QFileInfo::exists(defaultPath)) {
+        QMessageBox::information(this, "PacketReporter Pro",
+            "Default logo not found.\nRun the installer to restore it.");
+        return;
+    }
+    m_logoPath = defaultPath;
+    m_btnDefaultLogo->setEnabled(false);
+    updateLogoPreview(defaultPath);
+    m_btnClearLogo->setEnabled(true);
 }
 
 void ProWindow::updateLogoPreview(const QString &path)
@@ -513,8 +592,22 @@ void ProWindow::updateLogoPreview(const QString &path)
     QPixmap pix(path);
     if (pix.isNull()) {
         m_logoPreview->setText("Invalid image");
+        m_logoStatus->setText("Could not load image.");
+        m_logoStatus->setStyleSheet("font-size: 10px; color: #c00;");
         return;
     }
+
+    int iw = pix.width(), ih = pix.height();
+    double ratio = ih > 0 ? (double)iw / ih : 0.0;
+    bool ok = (iw >= 300 && ih >= 100 && ratio >= 1.8 && ratio <= 8.0);
+
+    m_logoStatus->setText(
+        QString("%1 \xc3\x97 %2 px (%3:1) — %4")
+            .arg(iw).arg(ih).arg(ratio, 0, 'f', 1)
+            .arg(ok ? "OK" : "check dimensions (recommended 900\xc3\x97""300 px)"));
+    m_logoStatus->setStyleSheet(ok ? "font-size: 10px; color: #2a8a2a;"
+                                   : "font-size: 10px; color: #c07000;");
+
     m_logoPreview->setPixmap(
         pix.scaled(m_logoPreview->size(),
                    Qt::KeepAspectRatio,
@@ -554,10 +647,9 @@ reporter_config_t *ProWindow::buildConfigFromUI()
     cfg->desc_line2 = g_strdup(m_editLine2->text().toUtf8().constData());
     cfg->desc_line3 = g_strdup(m_editLine3->text().toUtf8().constData());
 
-    /* Save defaults if checked */
+    /* Save defaults if checked — logo is already persisted as Logo_custom.png on pick */
     if (m_chkSaveDefaults->isChecked()) {
-        config_reader_save(cfg, m_logoPath.isEmpty() ? NULL
-                           : m_logoPath.toUtf8().constData());
+        config_reader_save(cfg, NULL);
     }
 
     return cfg;
@@ -947,15 +1039,31 @@ void ProWindow::onShowHelp()
         "and opened automatically in your default PDF viewer. Filenames include a timestamp "
         "so previous reports are never overwritten.</p>"
 
-        "<h3 style='color:%4;'>Cover Page Customization</h3>"
+        "<h3 style='color:%4;'>Cover Page &amp; Report Customization</h3>"
         "<p>The detailed reports include a professional cover page. You can set:</p>"
         "<ul>"
-        "<li><b>Logo</b> \xe2\x80\x94 a PNG or JPEG image (recommended: 900" "\xc3\x97" "300 px). "
-            "Displayed at the top of the cover page.</li>"
+        "<li><b>Logo</b> \xe2\x80\x94 PNG, JPEG, or BMP (recommended: 900" "\xc3\x97" "300 px, 3:1 ratio). "
+            "The plugin validates the dimensions and shows a status indicator. "
+            "Your logo is auto-saved as <code>Logo_custom.png</code> in <code>~/.packet_reporter/</code> "
+            "and loaded automatically next session. Use <b>Default Logo</b> to restore the factory logo.</li>"
         "<li><b>Description lines</b> \xe2\x80\x94 up to 3 lines (e.g. customer name, "
-            "network segment, notes).</li>"
-        "<li><b>Save as defaults</b> \xe2\x80\x94 stores logo and text to "
-            "<code>~/.packet_reporter/</code> so they persist across sessions.</li>"
+            "network segment, notes). These appear on the cover page <i>and</i> on "
+            "the PCAP File Summary page (page 1) in all detailed reports.</li>"
+        "<li><b>Save as defaults</b> \xe2\x80\x94 stores description text to "
+            "<code>~/.packet_reporter/</code> so it persists across sessions.</li>"
+        "</ul>"
+
+        "<h3 style='color:%4;'>What\xe2\x80\x99s New in " PLUGIN_VERSION_STR "</h3>"
+        "<ul>"
+        "<li><b>Project section on page 1</b> \xe2\x80\x94 description lines now also appear "
+            "in a dedicated \xe2\x80\x9cProject\xe2\x80\x9d subsection on the PCAP File Summary page.</li>"
+        "<li><b>TCP connection readability</b> \xe2\x80\x94 sections 12.4 &amp; 12.5 now show "
+            "full <code>IP:port(service) \xe2\x86\x94 IP:port(service)</code> with service names "
+            "for well-known ports (https, ssh, rdp, mysql, \xe2\x80\xa6).</li>"
+        "<li><b>Adaptive annotation placement</b> \xe2\x80\x94 annotated reports automatically "
+            "move sidebar annotations below the table when the sidebar is too short.</li>"
+        "<li><b>Logo improvements</b> \xe2\x80\x94 dimension validation, auto-save as PNG, "
+            "and a Default Logo button.</li>"
         "</ul>")
         .arg(titleCol)   /* %1 title */
         .arg(mutedCol)   /* %2 muted */
