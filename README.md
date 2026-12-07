@@ -3,6 +3,7 @@
 [![Wireshark 4.2](https://img.shields.io/badge/Wireshark-4.2.x-1679A7?logo=wireshark&logoColor=white)](https://www.wireshark.org/)
 [![Wireshark 4.4](https://img.shields.io/badge/Wireshark-4.4.x-1679A7?logo=wireshark&logoColor=white)](https://www.wireshark.org/)
 [![Wireshark 4.6](https://img.shields.io/badge/Wireshark-4.6.x-1679A7?logo=wireshark&logoColor=white)](https://www.wireshark.org/)
+[![Wireshark 5.0](https://img.shields.io/badge/Wireshark-5.0.x-1679A7?logo=wireshark&logoColor=white)](https://www.wireshark.org/)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#)
 [![macOS](https://img.shields.io/badge/macOS-universal%20(arm64%20%2B%20x86__64)-blue?logo=apple&logoColor=white)](#)
 [![License](https://img.shields.io/badge/license-GPL--2.0-green)](#license)
@@ -31,7 +32,7 @@ That said, Lua is perfect for adding decode modules or modifying dissectors wher
 
 While the native plugin is the primary focus going forward, there are trade-offs:
 
-- **Version-dependent** — the plugin must be recompiled for each major Wireshark release (currently shipping binaries for 4.2, 4.4, and 4.6)
+- **Version-dependent** — the plugin must be recompiled for each major Wireshark release (currently shipping binaries for 4.2, 4.4, 4.6 and 5.0)
 - **QA scope** — testing has been limited to macOS 26 (Tahoe), Ubuntu 24, and Windows 11. The biggest challenge was surprisingly Linux, where certain Wireshark API differences between versions could crash Wireshark during report generation — resolved in v.0.1.1
 
 <!-- Screenshots – see examples/ for full-resolution versions -->
@@ -70,14 +71,14 @@ cd installers/macos
 # Restart Wireshark → Tools → PacketReporter Pro
 ```
 
-The installer ships a **universal binary** (arm64 + x86\_64) with Cairo statically linked — nothing else to install.
+The installer ships **universal binaries** (arm64 + x86\_64) for Wireshark 4.6 and 5.0, with Cairo statically linked, so there is nothing else to install.
 
 ### Linux
 
 ```bash
 cd installers/linux
 ./install.sh
-# Auto-detects Wireshark version (4.2 / 4.4 / 4.6) and installs the matching .so
+# Auto-detects Wireshark version (4.2 / 4.4 / 4.6 / 5.0) and installs the matching .so
 ```
 
 ### Windows
@@ -202,7 +203,7 @@ PacketReporter-Pro/
 
 ## macOS Build Notes
 
-The macOS binary is a **universal binary** (arm64 + x86\_64) with Cairo and its dependencies (pixman, libpng, freetype, fontconfig) **statically linked**:
+The macOS binaries have Cairo and its dependencies (pixman, libpng, freetype, fontconfig) **statically linked**. Both the Wireshark 4.6 and 5.0 binaries are universal (arm64 + x86\_64):
 
 - Zero Homebrew or third-party library requirements on the target machine
 - Works on both Apple Silicon and Intel Macs
@@ -210,15 +211,19 @@ The macOS binary is a **universal binary** (arm64 + x86\_64) with Cairo and its 
 
 ## Wireshark API Compatibility
 
-The plugin supports Wireshark 4.2 through 4.6 using compile-time API shims:
+The plugin supports Wireshark 4.2 through 5.0 using compile-time API shims from `src/plugin_ws_compat.h`:
 
 ```c
-#if VERSION_MINOR >= 6
+#if PLUGIN_WS_AT_LEAST(4, 6)
     // Wireshark 4.6+ API (embedded buffer in wtap_rec)
 #else
     // Wireshark 4.2/4.4 API (separate Buffer + tvbuff_t)
 #endif
 ```
+
+Do not test `VERSION_MINOR` alone. Wireshark 5.0 has minor version 0, so a check like `VERSION_MINOR >= 6` would select the old code.
+
+On Wireshark 5.x the plugin is a **UI plugin**: it is installed to `plugins/<ver>/ui`, links `libuiqt_plugin`, and registers through `uiqt_register_packet_reporter_pro()`. Wireshark 5.0 requires this for plugins that add menus.
 
 ## Migrating from the Lua Plugin
 
@@ -240,12 +245,12 @@ Both plugins can coexist. Your existing `~/.packet_reporter/` config is preserve
 
 1. Restart Wireshark completely
 2. Check **Help → About Wireshark → Plugins** for `packetreporterpro`
-3. Verify the `.so` / `.dll` is in the correct versioned plugin directory (e.g. `4-6/epan/`)
+3. Verify the `.so` / `.dll` is in the correct versioned plugin directory: `4-6/epan/` for Wireshark 4.6 on macOS, `5-0/ui/` for 5.0 (Linux and Windows use `4.6` / `5.0`)
 
 ### macOS: "code signature invalid"
 
 ```bash
-xattr -cr ~/.local/lib/wireshark/plugins/packetreporterpro.so
+xattr -cr ~/.local/lib/wireshark/plugins/*/*/packetreporterpro.so
 ```
 
 ### WiFi reports show no data
@@ -257,6 +262,14 @@ The capture must be in **monitor mode**. A regular WiFi capture (managed mode) d
 Verify `C:\Program Files\Wireshark\libcairo-2.dll` exists. The standard Wireshark installer bundles it.
 
 ## Changelog
+
+### v.0.2.2 — 2026-12-07
+
+- **Wireshark 5.0 support.** On 5.x the plugin builds and installs as a UI plugin (`plugins/<ver>/ui`), as Wireshark 5.0 requires for menu plugins.
+- macOS binaries now require macOS 14.4 or later, like Wireshark 4.6 / 5.0 itself. Earlier builds were stamped with the SDK version (macOS 26) and would not load on macOS 14 or 15.
+- Version checks now use `PLUGIN_WS_AT_LEAST()`, which handles 4.x and 5.x correctly.
+- Installers pick the Wireshark 5.0 binary and the `ui` folder on 5.x. They remove copies older installers left where Wireshark never loads them: the plugins root, the `4.6` dot folder on macOS, and the other type folder.
+- macOS installer: installs to `4-6/epan` (macOS uses a dash, not `4.6`), and refuses a binary that lacks the Mac's architecture.
 
 ### v.0.2.1 — 2026-03-04
 

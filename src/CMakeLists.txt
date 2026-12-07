@@ -4,7 +4,19 @@
 
 include(WiresharkPlugin)
 
-set_module_info(packetreporterpro 0 2 1 0)
+set_module_info(packetreporterpro 0 2 2 0)
+
+# Wireshark 5.0 moved the menu / plugin_if API into libuiqt_plugin and added a
+# dedicated UI plugin type (installed to plugins/<ver>/ui instead of .../epan).
+if(PROJECT_MAJOR_VERSION GREATER_EQUAL 5)
+    set(WS_PLUGIN_REGTYPE plugin_ui)
+    set(WS_PLUGIN_TYPE    ui)
+    set(WS_PLUGIN_EXTRA_LIBS uiqt_plugin)
+else()
+    set(WS_PLUGIN_REGTYPE plugin)
+    set(WS_PLUGIN_TYPE    epan)
+    set(WS_PLUGIN_EXTRA_LIBS "")
+endif()
 
 # Qt support for the settings window
 set(CMAKE_AUTOMOC ON)
@@ -181,15 +193,16 @@ add_definitions(-DQT_NO_VERSION_TAGGING)
 
 # Generate plugin.c registration entry point
 register_plugin_files(plugin.c
-    plugin
+    ${WS_PLUGIN_REGTYPE}
     ${DISSECTOR_SRC}
 )
 
-add_wireshark_plugin_library(${PLUGIN_NAME} epan)
+add_wireshark_plugin_library(${PLUGIN_NAME} ${WS_PLUGIN_TYPE})
 
 target_link_libraries(${PLUGIN_NAME}
     epan
     wiretap
+    ${WS_PLUGIN_EXTRA_LIBS}
     ${CAIRO_LIBRARIES}
     Qt${qtver}::Core
     Qt${qtver}::Widgets
@@ -198,4 +211,4 @@ target_link_libraries(${PLUGIN_NAME}
 
 target_compile_options(${PLUGIN_NAME} PRIVATE ${CAIRO_CFLAGS_OTHER})
 
-install_plugin(${PLUGIN_NAME} epan)
+install_plugin(${PLUGIN_NAME} ${WS_PLUGIN_TYPE})

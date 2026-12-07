@@ -5,7 +5,7 @@
 #include <epan/epan.h>
 
 #define WS_LOG_DOMAIN "packetreporterpro"
-#define PLUGIN_VERSION_STR "v.0.2.1"
+#define PLUGIN_VERSION_STR "v.0.2.2"
 
 extern int proto_packet_reporter_pro;
 

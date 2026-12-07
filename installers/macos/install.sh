@@ -41,31 +41,39 @@ WS_MAJOR=$(echo "$WS_VERSION" | cut -d. -f1)
 WS_MINOR=$(echo "$WS_VERSION" | cut -d. -f2)
 
 case "${WS_MAJOR}.${WS_MINOR}" in
-    4.2*|4.3*|4.4*|4.5*|4.6*)
+    4.6*|5.0*)
         echo -e "${GREEN}✓${NC} Wireshark version supported"
         ;;
     *)
         echo -e "${YELLOW}Warning: Wireshark $WS_VERSION may not be supported.${NC}"
-        echo "PacketReporter Pro is tested with Wireshark 4.2.x - 4.6.x."
+        echo "The macOS binaries are built for Wireshark 4.6.x and 5.0.x."
         ;;
 esac
 
 # ── Determine version-specific plugin path ────────────────────────
 
-case "${WS_MAJOR}.${WS_MINOR}" in
-    4.2*) VER_SUBDIR="4.2" ;;
-    4.3*|4.4*) VER_SUBDIR="4.4" ;;
-    4.5*|4.6*) VER_SUBDIR="4.6" ;;
-    *) VER_SUBDIR="4.6" ;;
-esac
+# macOS Wireshark uses "<major>-<minor>" (e.g. 4-6, 5-0) for its plugin folders.
+VER_SUBDIR="${WS_MAJOR}-${WS_MINOR}"
+
+# Wireshark 5.x loads menu plugins as UI plugins from <version>/ui; 4.x from <version>/epan.
+if [ "$WS_MAJOR" -ge 5 ] 2>/dev/null; then
+    PLUGIN_KIND="ui";   OTHER_KIND="epan"; BIN_NAME="packetreporterpro-ws50.so"
+else
+    PLUGIN_KIND="epan"; OTHER_KIND="ui";   BIN_NAME="packetreporterpro.so"
+fi
 
 # ── Find the binary (same folder as this script) ─────────────────
 
 PLUGIN_SO=""
 BUILD_SCRIPT="$PROJECT_DIR/build/macos/build_plugin.sh"
 
-if [ -f "$SCRIPT_DIR/packetreporterpro.so" ]; then
-    PLUGIN_SO="$SCRIPT_DIR/packetreporterpro.so"
+if [ -f "$SCRIPT_DIR/$BIN_NAME" ]; then
+    PLUGIN_SO="$SCRIPT_DIR/$BIN_NAME"
+    if ! lipo -archs "$PLUGIN_SO" 2>/dev/null | grep -qw "$(uname -m)"; then
+        echo -e "${RED}Error: $BIN_NAME has no $(uname -m) slice ($(lipo -archs "$PLUGIN_SO" 2>/dev/null)).${NC}"
+        echo "Build it from source instead: build/macos/build_plugin.sh"
+        exit 1
+    fi
     ARCH_INFO=$(lipo -info "$PLUGIN_SO" 2>/dev/null || true)
     echo -e "${GREEN}✓${NC} Found pre-built binary"
     if echo "$ARCH_INFO" | grep -q "x86_64.*arm64\|arm64.*x86_64"; then
@@ -94,15 +102,24 @@ fi
 
 if [ "$PLUGIN_SO" != "ALREADY_INSTALLED" ]; then
     WS_PLUGIN_DIR="$HOME/.local/lib/wireshark/plugins"
-    WS_PLUGIN_VER_DIR="$WS_PLUGIN_DIR/$VER_SUBDIR/epan"
+    WS_PLUGIN_VER_DIR="$WS_PLUGIN_DIR/$VER_SUBDIR/$PLUGIN_KIND"
 
-    mkdir -p "$WS_PLUGIN_DIR" "$WS_PLUGIN_VER_DIR"
-    cp "$PLUGIN_SO" "$WS_PLUGIN_DIR/packetreporterpro.so"
+    mkdir -p "$WS_PLUGIN_VER_DIR"
     cp "$PLUGIN_SO" "$WS_PLUGIN_VER_DIR/packetreporterpro.so"
 
     echo -e "${GREEN}✓${NC} Plugin installed to:"
-    echo "    $WS_PLUGIN_DIR/packetreporterpro.so"
     echo "    $WS_PLUGIN_VER_DIR/packetreporterpro.so"
+
+    # Copies older installers left where this Wireshark never loads them:
+    # the plugins root, the "4.6" (dot) folder, and the other type folder (epan vs ui).
+    for stray in "$WS_PLUGIN_DIR/packetreporterpro.so" \
+                 "$WS_PLUGIN_DIR/${WS_MAJOR}.${WS_MINOR}/epan/packetreporterpro.so" \
+                 "$WS_PLUGIN_DIR/$VER_SUBDIR/$OTHER_KIND/packetreporterpro.so"; do
+        if [ -f "$stray" ]; then
+            rm -f "$stray"
+            echo -e "${GREEN}✓${NC} Removed old copy: $stray"
+        fi
+    done
 fi
 
 # ── Set up config directory ──────────────────────────────────────

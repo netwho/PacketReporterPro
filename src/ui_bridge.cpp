@@ -4,8 +4,7 @@
 #include <QApplication>
 #include <QDebug>
 #include <wsutil/wslog.h>
-#include <epan/plugin_if.h>
-#include <cfile.h>
+#include "plugin_ws_compat.h"
 
 #ifdef _WIN32
 #include <windows.h>

@@ -22,7 +22,7 @@ $ErrorActionPreference = "Stop"
 
 # ── Constants ────────────────────────────────────────────────────
 
-$ScriptVersion   = "0.2.5"
+$ScriptVersion   = "0.2.6"
 $PluginName      = "packetreporterpro"
 $PluginDll       = "$PluginName.dll"
 $LuaPluginName   = "packet_reporter.lua"
@@ -289,6 +289,14 @@ function Find-PluginDll {
         return $DllPath
     }
 
+    # Wireshark 5.x: only the 5.0 build (packetreporterpro-ws50.dll) next to this script.
+    # A 4.x build in a plugin folder must not be picked up for 5.x.
+    if ($script:wsInfo -and $script:wsInfo.Major -ge 5) {
+        $ws50 = Join-Path $ScriptDir "$PluginName-ws50.dll"
+        if (Test-Path $ws50) { return $ws50 }
+        return $null
+    }
+
     # Alongside the installer script
     $searchPaths += Join-Path $ScriptDir $PluginDll
 
@@ -422,8 +430,7 @@ if ($Uninstall) {
     $removed = $false
     $personalBase = Join-Path $env:APPDATA "Wireshark\plugins"
 
-    foreach ($fmt in @("$RequiredWsMajor-$RequiredWsMinor", "$RequiredWsMajor.$RequiredWsMinor")) {
-        $dllPath = Join-Path $personalBase "$fmt\epan\$PluginDll"
+    foreach ($dllPath in @(foreach ($fmt in @("4-6", "4.6", "5-0", "5.0")) { foreach ($kind in @("epan", "ui")) { Join-Path $personalBase "$fmt\$kind\$PluginDll" } })) {
         if (Test-Path $dllPath) {
             Remove-Item $dllPath -Force
             Write-Ok "Removed $dllPath"
@@ -495,7 +502,7 @@ if (-not $wsInfo.Found) {
     Write-Detail "  - Standard install paths (Program Files)"
     Write-Detail "  - System PATH (wireshark.exe, tshark.exe)"
     Write-Host ""
-    Write-Detail "Please install Wireshark 4.6.x from:"
+    Write-Detail "Please install Wireshark 4.6.x or 5.0.x from:"
     Write-Detail "  https://www.wireshark.org/download.html"
     Write-Host ""
     Write-Detail "If Wireshark is installed in a custom location, re-run with:"
@@ -518,7 +525,7 @@ Write-Step 2 $totalSteps "Validating Wireshark version"
 $versionOk = $false
 if ($wsInfo.Major -eq 0 -and -not $wsInfo.Version) {
     Write-Warn "Could not determine Wireshark version"
-    Write-Detail "PacketReporter Pro requires Wireshark 4.6.x"
+    Write-Detail "PacketReporter Pro requires Wireshark 4.6.x or 5.0.x"
     if (Read-YesNo "Continue anyway?" $false) {
         $versionOk = $true
         $wsInfo.Major = $RequiredWsMajor
@@ -526,15 +533,15 @@ if ($wsInfo.Major -eq 0 -and -not $wsInfo.Version) {
     } else {
         exit 1
     }
-} elseif ($wsInfo.Major -ne $RequiredWsMajor -or $wsInfo.Minor -ne $RequiredWsMinor) {
-    Write-Warn "Wireshark $($wsInfo.Version) detected - this plugin targets $RequiredWsMajor.$RequiredWsMinor.x"
-    Write-Detail "The plugin was compiled for Wireshark $RequiredWsMajor.$RequiredWsMinor and may not"
+} elseif (-not (($wsInfo.Major -eq 4 -and $wsInfo.Minor -eq 6) -or ($wsInfo.Major -eq 5 -and $wsInfo.Minor -eq 0))) {
+    Write-Warn "Wireshark $($wsInfo.Version) detected - this plugin targets 4.6.x and 5.0.x"
+    Write-Detail "The plugin was compiled for Wireshark 4.6 and 5.0 and may not"
     Write-Detail "load correctly on version $($wsInfo.Version)."
     if (Read-YesNo "Continue anyway?" $false) {
         $versionOk = $true
     } else {
         Write-Host ""
-        Write-Detail "Install Wireshark 4.6.x from:"
+        Write-Detail "Install Wireshark 4.6.x or 5.0.x from:"
         Write-Detail "  https://www.wireshark.org/download.html"
         Write-Host ""
         exit 1
@@ -634,8 +641,21 @@ Write-Info "Determining plugin version directory..."
 
 $verDir = Get-PluginVersionDir $wsInfo.Major $wsInfo.Minor
 Write-Info "Plugin version directory: $verDir"
-$personalDir = Join-Path $env:APPDATA "Wireshark\plugins\$verDir\epan"
-$systemDir   = if ($wsInfo.InstallDir) { Join-Path $wsInfo.InstallDir "plugins\$verDir\epan" } else { $null }
+# Wireshark 5.x loads menu plugins as UI plugins from <version>\ui; 4.x from <version>\epan.
+$pluginKind = if ($wsInfo.Major -ge 5) { "ui" } else { "epan" }
+$otherKind  = if ($wsInfo.Major -ge 5) { "epan" } else { "ui" }
+$personalDir = Join-Path $env:APPDATA "Wireshark\plugins\$verDir\$pluginKind"
+$systemDir   = if ($wsInfo.InstallDir) { Join-Path $wsInfo.InstallDir "plugins\$verDir\$pluginKind" } else { $null }
+
+# A copy in the other type folder (e.g. epan left over after upgrading to WS 5) never loads correctly.
+$strayDll = Join-Path $env:APPDATA "Wireshark\plugins\$verDir\$otherKind\$PluginDll"
+if (Test-Path $strayDll) {
+    Write-Warn "Old copy in the wrong folder for this Wireshark: $strayDll"
+    if (Read-YesNo "Remove it?" $true) {
+        Remove-Item $strayDll -Force
+        Write-Ok "Removed $strayDll"
+    }
+}
 
 $installDir = $null
 
@@ -933,7 +953,7 @@ Write-Host "      fontconfig-1.dll, libpng16.dll, libexpat.dll" -ForegroundColor
 Write-Host "    Re-run the installer to auto-detect and copy them." -ForegroundColor DarkGray
 Write-Host ""
 Write-Host "  Plugin loads but crashes:" -ForegroundColor DarkGray
-Write-Host "    - Verify Wireshark version is 4.6.x" -ForegroundColor DarkGray
+Write-Host "    - Verify Wireshark version is 4.6.x or 5.0.x" -ForegroundColor DarkGray
 Write-Host "    - Install Visual C++ Redistributable 2022:" -ForegroundColor DarkGray
 Write-Host "      https://aka.ms/vs/17/release/vc_redist.x64.exe" -ForegroundColor DarkGray
 Write-Host ""

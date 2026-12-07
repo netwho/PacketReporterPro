@@ -5,6 +5,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## v.0.2.2 — 2026-12-07
+
+### Wireshark 5.0 support
+
+- On Wireshark 5.x the plugin builds and installs as a **UI plugin** (`plugins/<ver>/ui`, linked against `libuiqt_plugin`, entry point `uiqt_register_packet_reporter_pro()`). Wireshark 5.0 requires this for plugins that add menus. 4.x builds are unchanged.
+- New `src/plugin_ws_compat.h`. Version checks use `PLUGIN_WS_AT_LEAST(maj, min)` instead of `VERSION_MINOR`, which would treat 5.0 as older than 4.6. It also covers the moved headers (`ui/plugins/include/plugin_if.h`, `epan/cfile.h`) and the `wtap_open_offline()` signature.
+- CMake: plugin type `ui` and `uiqt_plugin` on 5.x, `epan` on 4.x. Qt 6 is the default (5.0 dropped Qt 5).
+- Binaries: Linux ws42, ws44, ws46 and ws50; macOS universal (arm64 + x86\_64) for Wireshark 4.6 and 5.0.
+- macOS Intel slice: Homebrew no longer publishes x86\_64 packages, so the Intel half statically links a Cairo 1.18.6 / pixman / libpng built for x86\_64 from source. It has PDF, PNG and Quartz fonts, without FreeType or fontconfig; the plugin only uses the toy font API, which Cairo serves through Quartz on macOS either way.
+
+- macOS binaries now require macOS 14.4 or later, like Wireshark 4.6 / 5.0 itself. Earlier builds were stamped with the SDK version (macOS 26) and would not load on macOS 14 or 15.
+
+### Installers
+
+- macOS, Linux and Windows: choose the Wireshark 5.0 binary and the `ui` folder on 5.x, and accept 4.6 and 5.0.
+- Remove copies older installers left where Wireshark never loads them: the plugins root, the other type folder (`epan` vs `ui`), and on macOS the `4.6` dot folder.
+- macOS: install to `<major>-<minor>` (e.g. `4-6`), the folder name macOS Wireshark uses, and refuse a binary without the Mac's architecture.
+- Windows: the uninstaller also looks in `5.0\ui`.
+
+---
+
 ## v.0.2.1 — 2026-03-04
 
 ### Annotated Report — Full Section Parity with Detailed Report

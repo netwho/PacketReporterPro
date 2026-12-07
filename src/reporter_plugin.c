@@ -8,9 +8,8 @@
 #include <epan/epan_dissect.h>
 #include <epan/proto.h>
 #include <epan/tap.h>
-#include <epan/plugin_if.h>
+#include "plugin_ws_compat.h"
 #include <wsutil/wslog.h>
-#include <cfile.h>
 
 int proto_packet_reporter_pro = -1;
 
@@ -97,3 +96,13 @@ void proto_reg_handoff_packet_reporter_pro(void)
 {
     /* Nothing needed at handoff time */
 }
+
+#if PLUGIN_WS_AT_LEAST(5, 0)
+/* Wireshark 5.x UI plugin entry point (found by make-plugin-reg.py, type plugin_ui).
+ * In 5.0 the menu / plugin_if API lives in libuiqt_plugin and only UI-type
+ * plugins get it; they are registered after epan_init(). */
+void uiqt_register_packet_reporter_pro(void)
+{
+    proto_register_packet_reporter_pro();
+}
+#endif

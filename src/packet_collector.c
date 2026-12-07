@@ -15,11 +15,11 @@
 #include <epan/dissectors/packet-tcp.h>
 #include <epan/dissectors/packet-http.h>
 #include <file.h>
-#include <cfile.h>
+#include "plugin_ws_compat.h"
 #include <wiretap/wtap.h>
 #include <wsutil/wslog.h>
 
-#if VERSION_MINOR < 6
+#if !PLUGIN_WS_AT_LEAST(4, 6)
 #include <wsutil/buffer.h>
 #endif
 
@@ -35,7 +35,7 @@
 /* DNS tap struct — copied from packet-dns.c (not exported in a header).
  * Layout changed between Wireshark 4.2 and 4.4: qname (and later fields)
  * were added in 4.4+. */
-#if VERSION_MINOR >= 4
+#if PLUGIN_WS_AT_LEAST(4, 4)
 struct DnsTap {
     unsigned packet_qr;
     unsigned packet_qtype;
@@ -1278,7 +1278,7 @@ dns_tap_packet(void *tapdata, packet_info *pinfo G_GNUC_UNUSED,
         /* Query */
         r->dns_total_queries++;
 
-#if VERSION_MINOR >= 4
+#if PLUGIN_WS_AT_LEAST(4, 4)
         if (dns->qname && *dns->qname) {
             dns_query_t *q = (dns_query_t *)g_hash_table_lookup(
                                  r->dns_queries, dns->qname);
@@ -1466,7 +1466,7 @@ packet_collector_run(capture_file *cf, gboolean detailed)
             int err = 0;
             gchar *err_info = NULL;
             wtap_rec rec;
-#if VERSION_MINOR >= 6
+#if PLUGIN_WS_AT_LEAST(4, 6)
             wtap_rec_init(&rec, fdata->cap_len);
             if (wtap_seek_read(cf->provider.wth, fdata->file_off,
                                &rec, &err, &err_info)) {
@@ -2014,7 +2014,7 @@ packet_collector_file_summary(const char *filename)
     int err = 0;
     gchar *err_info = NULL;
 
-    wtap *wth = wtap_open_offline(filename, WTAP_TYPE_AUTO,
+    wtap *wth = plugin_wtap_open_offline(filename, WTAP_TYPE_AUTO,
                                   &err, &err_info, FALSE);
     if (!wth) {
         ws_log(WS_LOG_DOMAIN, LOG_LEVEL_WARNING,
@@ -2048,7 +2048,7 @@ packet_collector_file_summary(const char *filename)
     double   first_ts = 0.0, last_ts = 0.0;
     gboolean first = TRUE;
 
-#if VERSION_MINOR >= 6
+#if PLUGIN_WS_AT_LEAST(4, 6)
     wtap_rec_init(&rec, 1514);
     while (wtap_read(wth, &rec, &err, &err_info, &offset)) {
 #else
@@ -2077,7 +2077,7 @@ packet_collector_file_summary(const char *filename)
     if (err_info)
         g_free(err_info);
     wtap_rec_cleanup(&rec);
-#if VERSION_MINOR < 6
+#if !PLUGIN_WS_AT_LEAST(4, 6)
     ws_buffer_free(&rbuf);
 #endif
     wtap_close(wth);

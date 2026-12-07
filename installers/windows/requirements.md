@@ -27,13 +27,14 @@ The installer will automatically check all prerequisites and guide you through t
 |-------------------|------------------------------------------------------|
 | **OS**            | Windows 10 or later (Windows Server 2016+)           |
 | **Architecture**  | x64 (64-bit)                                         |
-| **Wireshark**     | Version **4.6.x** (required — plugin is ABI-specific)|
+| **Wireshark**     | Version **4.6.x** or **5.0.x** (one DLL per series — plugin is ABI-specific)|
 | **Privileges**    | Standard user (Administrator for system-wide install) |
 
-## Required: Wireshark 4.6.x
+## Required: Wireshark 4.6.x or 5.0.x
 
-PacketReporter Pro is a compiled native plugin linked against Wireshark 4.6 headers.
-It will **only load** in Wireshark 4.6.x.
+PacketReporter Pro is a compiled native plugin. There is one DLL per Wireshark series:
+`packetreporterpro.dll` for 4.6.x and `packetreporterpro-ws50.dll` for 5.0.x. The installer picks the right one.
+On 5.0 it is a **UI plugin** and goes into `plugins\5.0\ui\` instead of `plugins\4.6\epan\`.
 
 **Installation:**
 
@@ -70,7 +71,7 @@ Everything is built into the plugin DLL.
 **Per-user (default):**
 
 ```
-%APPDATA%\Wireshark\plugins\4.6\epan\packetreporterpro.dll
+%APPDATA%\Wireshark\plugins\4.6\epan\packetreporterpro.dll     (Wireshark 5.0: ...\5.0\ui\)
 ```
 
 Full path example: `C:\Users\YourName\AppData\Roaming\Wireshark\plugins\4.6\epan\packetreporterpro.dll`
@@ -152,11 +153,11 @@ Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Wire
 2. Go to **Help → About Wireshark → Plugins** tab
 3. Look for `packetreporterpro` in the list
 4. If missing, check **Help → About Wireshark → Folders** tab for the correct personal plugins path
-5. Verify the DLL is in the right version directory (`4.6\epan\`)
+5. Verify the DLL is in the right version directory (`4.6\epan\` for 4.6, `5.0\ui\` for 5.0)
 
 ### DLL Load Error / Crash on Startup
 
-- **Version mismatch:** Ensure Wireshark is version 4.6.x (not 4.4, 4.2, etc.)
+- **Version mismatch:** Ensure Wireshark is version 4.6.x or 5.0.x (not 4.4, 4.2, etc.)
 - **Missing VC++ Runtime:** Install [Visual C++ Redistributable 2022](https://aka.ms/vs/17/release/vc_redist.x64.exe)
 - **32/64 bit mismatch:** The plugin is built for 64-bit Wireshark
 

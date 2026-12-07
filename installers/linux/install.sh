@@ -60,9 +60,14 @@ case "${WS_MAJOR}.${WS_MINOR}" in
         PLUGIN_SO="$SCRIPT_DIR/packetreporterpro-ws46.so"
         PLUGIN_VER_DIR="4.6/epan"
         ;;
+    5.0*)
+        # Wireshark 5.x loads menu plugins as UI plugins from <version>/ui.
+        PLUGIN_SO="$SCRIPT_DIR/packetreporterpro-ws50.so"
+        PLUGIN_VER_DIR="5.0/ui"
+        ;;
     *)
         echo -e "${RED}Error: Unsupported Wireshark version $WS_VERSION${NC}"
-        echo "PacketReporter Pro supports Wireshark 4.2.x, 4.4.x, and 4.6.x."
+        echo "PacketReporter Pro supports Wireshark 4.2.x, 4.4.x, 4.6.x and 5.0.x."
         echo ""
         echo "Available binaries in $SCRIPT_DIR:"
         ls -1 "$SCRIPT_DIR"/packetreporterpro-ws*.so 2>/dev/null || echo "  (none found)"
@@ -86,16 +91,23 @@ PLUGIN_DEST_DIR="$PLUGIN_BASE_DIR/$PLUGIN_VER_DIR"
 
 echo -e "${YELLOW}→${NC} Installing plugin..."
 
-mkdir -p "$PLUGIN_BASE_DIR" "$PLUGIN_DEST_DIR"
+mkdir -p "$PLUGIN_DEST_DIR"
 cp "$PLUGIN_SO" "$PLUGIN_DEST_DIR/packetreporterpro.so"
 chmod 755 "$PLUGIN_DEST_DIR/packetreporterpro.so"
 
-cp "$PLUGIN_SO" "$PLUGIN_BASE_DIR/packetreporterpro.so"
-chmod 755 "$PLUGIN_BASE_DIR/packetreporterpro.so"
-
 echo -e "${GREEN}✓${NC} Plugin installed to:"
 echo "    $PLUGIN_DEST_DIR/packetreporterpro.so"
-echo "    $PLUGIN_BASE_DIR/packetreporterpro.so"
+
+# Copies older installers left where this Wireshark never loads them:
+# the plugins root and the other type folder of this version (epan vs ui).
+VER_ONLY="${PLUGIN_VER_DIR%/*}"
+case "$PLUGIN_VER_DIR" in */ui) OTHER_KIND=epan ;; *) OTHER_KIND=ui ;; esac
+for stray in "$PLUGIN_BASE_DIR/packetreporterpro.so" "$PLUGIN_BASE_DIR/$VER_ONLY/$OTHER_KIND/packetreporterpro.so"; do
+    if [ -f "$stray" ]; then
+        rm -f "$stray"
+        echo -e "${GREEN}✓${NC} Removed old copy: $stray"
+    fi
+done
 
 # ── Set up config directory ──────────────────────────────────────
 

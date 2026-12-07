@@ -21,9 +21,8 @@
 #include <QTextBrowser>
 #include <QPalette>
 #include <QFrame>
-#include <epan/plugin_if.h>
+#include "plugin_ws_compat.h"
 #include <wsutil/wslog.h>
-#include <cfile.h>
 #include <cmath>
 
 #ifdef _WIN32

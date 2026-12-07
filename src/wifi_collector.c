@@ -10,11 +10,11 @@
 #include <epan/to_str.h>
 #include <epan/ftypes/ftypes.h>
 #include <file.h>
-#include <cfile.h>
+#include "plugin_ws_compat.h"
 #include <wiretap/wtap.h>
 #include <wsutil/wslog.h>
 
-#if VERSION_MINOR < 6
+#if !PLUGIN_WS_AT_LEAST(4, 6)
 #include <wsutil/buffer.h>
 #endif
 
@@ -663,7 +663,7 @@ wifi_collection_result_t *wifi_collector_run(capture_file *cf)
             int err = 0;
             gchar *err_info = NULL;
             wtap_rec rec;
-#if VERSION_MINOR >= 6
+#if PLUGIN_WS_AT_LEAST(4, 6)
             wtap_rec_init(&rec, fdata->cap_len);
             if (wtap_seek_read(cf->provider.wth, fdata->file_off,
                                &rec, &err, &err_info)) {
